@@ -40,6 +40,7 @@ from sklearn.metrics import (
     f1_score,
     mean_poisson_deviance,
     mean_squared_error,
+    r2_score,
 )
 from sklearn.model_selection import GridSearchCV, cross_val_score, train_test_split
 from sklearn.svm import LinearSVC
@@ -590,6 +591,63 @@ def test_forest_regressor_oob(ForestRegressor, X, y, X_type, lower_bound_r2, oob
     else:
         expected_shape = (X_train.shape[0], y.ndim)
     assert regressor.oob_prediction_.shape == expected_shape
+
+
+@pytest.mark.parametrize("ForestRegressor", FOREST_REGRESSORS.values())
+@pytest.mark.parametrize("target", [0.1, 1.0, 0.0, 3])
+def test_forest_regressor_oob_constant_target(ForestRegressor, target):
+    """Check that the OOB R2 of a constant target is 1.0, even when its mean is
+    not exactly representable in float64.
+
+    Non-regression test for #35372.
+    """
+    X = np.zeros((300, 1))
+    y = np.full(300, target)
+    regressor = ForestRegressor(
+        n_estimators=100, bootstrap=True, oob_score=True, random_state=0
+    )
+    regressor.fit(X, y)
+    assert regressor.oob_score_ == 1.0
+
+    # multi-output: only the constant output is scored as 1.0
+    X, y_reg = datasets.make_regression(n_samples=300, n_features=5, random_state=0)
+    y = np.column_stack([np.full(300, target), y_reg])
+    regressor.fit(X, y)
+    expected = (1.0 + r2_score(y_reg, regressor.oob_prediction_[:, 1])) / 2
+    assert regressor.oob_score_ == pytest.approx(expected, rel=1e-12)
+
+
+@pytest.mark.parametrize("ForestRegressor", FOREST_REGRESSORS.values())
+@pytest.mark.parametrize("target", [0.1, 0.3, 1e-3])
+def test_forest_regressor_oob_constant_target_many_trees(ForestRegressor, target):
+    """Check the OOB R2 of a constant target with few samples and many trees,
+    where the rounding error of summing OOB predictions over trees dominates."""
+    X = np.zeros((10, 1))
+    y = np.full(10, target)
+    regressor = ForestRegressor(
+        n_estimators=3000, bootstrap=True, oob_score=True, random_state=0
+    )
+    regressor.fit(X, y)
+    assert regressor.oob_score_ == 1.0
+
+
+@pytest.mark.parametrize("ForestRegressor", FOREST_REGRESSORS.values())
+@pytest.mark.parametrize("target", [0.1, 1e-15])
+def test_forest_regressor_oob_constant_target_missing_oob(ForestRegressor, target):
+    """Check that a constant target whose OOB predictions fall outside the
+    tolerance (0.0 stored for samples without OOB prediction) keeps the
+    `r2_score` result instead of being forced to 1.0."""
+    X = np.zeros((300, 1))
+    y = np.full(300, target)
+    regressor = ForestRegressor(
+        n_estimators=1, bootstrap=True, oob_score=True, random_state=0
+    )
+    with pytest.warns(UserWarning, match="Some inputs do not have OOB scores"):
+        regressor.fit(X, y)
+    assert np.any(regressor.oob_prediction_ == 0.0)
+    expected = r2_score(y, regressor.oob_prediction_)
+    assert regressor.oob_score_ == expected
+    assert regressor.oob_score_ != 1.0
 
 
 @pytest.mark.parametrize("ForestEstimator", FOREST_CLASSIFIERS_REGRESSORS.values())

@@ -1065,10 +1065,31 @@ class ForestRegressor(RegressorMixin, BaseForest, metaclass=ABCMeta):
             # drop the n_outputs axis if there is a single output
             self.oob_prediction_ = self.oob_prediction_.squeeze(axis=-1)
 
-        if scoring_function is None:
-            scoring_function = r2_score
+        if scoring_function is not None:
+            self.oob_score_ = scoring_function(y, self.oob_prediction_)
+            return
 
-        self.oob_score_ = scoring_function(y, self.oob_prediction_)
+        # A constant target whose value is not exactly representable in
+        # float64 has a tiny non-zero total sum of squares, and the OOB
+        # predictions deviate from it by rounding errors only. `r2_score`
+        # would then return the ratio of two rounding errors. Score such
+        # outputs as perfectly predicted instead.
+        n_samples = y.shape[0]
+        y_pred = self.oob_prediction_.reshape(n_samples, -1)
+        scores = r2_score(y, y_pred, multioutput="raw_values")
+        for k in range(y.shape[1]):
+            c = y[0, k]
+            if np.all(y[:, k] == c):
+                # Relative tolerance bounding the accumulated rounding error
+                # of the leaf means (at most `n_samples` values each) and of
+                # the sum of each sample's OOB predictions over the trees (at
+                # most `n_estimators` terms), while a 0.0 placeholder (no OOB
+                # prediction) never passes for a non-zero constant.
+                n_terms = n_samples + len(self.estimators_)
+                tol = n_terms * np.finfo(np.float64).eps * abs(c)
+                if np.all(np.abs(y_pred[:, k] - c) <= tol):
+                    scores[k] = 1.0
+        self.oob_score_ = float(np.mean(scores))
 
     def _compute_partial_dependence_recursion(self, grid, target_features):
         """Fast partial dependence computation.

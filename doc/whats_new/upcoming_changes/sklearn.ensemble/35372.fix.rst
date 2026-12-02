@@ -1,0 +1,4 @@
+- :class:`ensemble.RandomForestRegressor` and :class:`ensemble.ExtraTreesRegressor`
+  with `oob_score=True` now return an `oob_score_` of 1.0 for a constant target
+  whose value is not exactly representable in floating point (e.g. 0.1), instead
+  of a large negative score caused by rounding errors.
